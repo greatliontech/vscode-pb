@@ -1,0 +1,169 @@
+{
+  "$schema": "https://raw.githubusercontent.com/martinring/tmlanguage/master/tmlanguage.json",
+  "name": "pb Ruleset YAML + CEL",
+  "scopeName": "source.pb.rules.yaml",
+  "patterns": [
+    { "include": "#comment" },
+    { "include": "#cel-block" },
+    { "include": "#cel-inline-double" },
+    { "include": "#cel-inline-single" },
+    { "include": "#cel-inline-plain" },
+    { "include": "#key-value" },
+    { "include": "#yaml-scalars" }
+  ],
+  "repository": {
+    "comment": {
+      "name": "comment.line.number-sign.yaml",
+      "match": "#.*$"
+    },
+    "cel-block": {
+      "begin": "^(\\s*)(cel|replacement_cel)(\\s*:\\s*)([|>][+-]?[0-9]*)\\s*(#.*)?$",
+      "beginCaptures": {
+        "2": { "name": "entity.name.tag.cel.yaml" },
+        "3": { "name": "punctuation.separator.key-value.yaml" },
+        "4": { "name": "keyword.control.flow.block-scalar.yaml" },
+        "5": { "name": "comment.line.number-sign.yaml" }
+      },
+      "while": "^(?:\\1\\s+.*|\\s*)$",
+      "contentName": "meta.embedded.block.cel",
+      "patterns": [
+        { "include": "#cel-tokens" }
+      ]
+    },
+    "cel-inline-double": {
+      "match": "^(\\s*(?:-\\s+)?)(cel|replacement_cel)(\\s*:\\s*)(\")((?:[^\"\\\\]|\\\\.)*)(\")\\s*(#.*)?$",
+      "captures": {
+        "2": { "name": "entity.name.tag.cel.yaml" },
+        "3": { "name": "punctuation.separator.key-value.yaml" },
+        "4": { "name": "punctuation.definition.string.begin.yaml" },
+        "5": {
+          "name": "meta.embedded.inline.cel",
+          "patterns": [
+            { "name": "constant.character.escape.yaml", "match": "\\\\." },
+            { "include": "#cel-tokens" }
+          ]
+        },
+        "6": { "name": "punctuation.definition.string.end.yaml" },
+        "7": { "name": "comment.line.number-sign.yaml" }
+      }
+    },
+    "cel-inline-single": {
+      "match": "^(\\s*(?:-\\s+)?)(cel|replacement_cel)(\\s*:\\s*)(')((?:[^']|'')*)(')\\s*(#.*)?$",
+      "captures": {
+        "2": { "name": "entity.name.tag.cel.yaml" },
+        "3": { "name": "punctuation.separator.key-value.yaml" },
+        "4": { "name": "punctuation.definition.string.begin.yaml" },
+        "5": {
+          "name": "meta.embedded.inline.cel",
+          "patterns": [
+            { "name": "constant.character.escape.yaml", "match": "''" },
+            { "include": "#cel-tokens" }
+          ]
+        },
+        "6": { "name": "punctuation.definition.string.end.yaml" },
+        "7": { "name": "comment.line.number-sign.yaml" }
+      }
+    },
+    "cel-inline-plain": {
+      "match": "^(\\s*(?:-\\s+)?)(cel|replacement_cel)(\\s*:\\s*)([^|>\"'#\\s].*?)(\\s+#.*)?$",
+      "captures": {
+        "2": { "name": "entity.name.tag.cel.yaml" },
+        "3": { "name": "punctuation.separator.key-value.yaml" },
+        "4": {
+          "name": "meta.embedded.inline.cel",
+          "patterns": [
+            { "include": "#cel-tokens" }
+          ]
+        },
+        "5": { "name": "comment.line.number-sign.yaml" }
+      }
+    },
+    "cel-tokens": {
+      "patterns": [
+        {
+          "name": "comment.line.double-slash.cel",
+          "match": "//.*$"
+        },
+        {
+          "name": "string.quoted.single.cel",
+          "begin": "r?'",
+          "end": "'|$",
+          "patterns": [
+            { "name": "constant.character.escape.cel", "match": "\\\\." }
+          ]
+        },
+        {
+          "name": "string.quoted.double.cel",
+          "begin": "r?\"",
+          "end": "\"|$",
+          "patterns": [
+            { "name": "constant.character.escape.cel", "match": "\\\\." }
+          ]
+        },
+        {
+          "name": "constant.language.cel",
+          "match": "\\b(true|false|null)\\b"
+        },
+        {
+          "name": "keyword.operator.word.cel",
+          "match": "\\b(in)\\b"
+        },
+        {
+          "name": "variable.language.pb.cel",
+          "match": "\\b(params|files|oldFiles|newFiles|file|oldFile|newFile|pkg|oldPackage|newPackage|message|field|extension|oneof|enum|enumValue|service|method|old|new)\\b"
+        },
+        {
+          "name": "support.function.cel",
+          "match": "\\b(has|all|exists|exists_one|map|filter|size|matches|startsWith|endsWith|contains|substring|indexOf|lastIndexOf|replace|split|join|lowerAscii|upperAscii|trim|flatten|unique|sort|comments|parent|file|fullName|messages|enums|extensions|services|resolve|fileByName|imports|visible|references|features|syntax|dir|options|words|case|packageCycles|dyn|int|uint|double|bool|string|bytes|type)(?=\\s*\\()"
+        },
+        {
+          "name": "entity.name.function.cel",
+          "match": "\\b([A-Za-z_][A-Za-z0-9_]*)(?=\\s*\\()"
+        },
+        {
+          "name": "constant.numeric.cel",
+          "match": "\\b(?:0[xX][0-9A-Fa-f]+u?|[0-9]+(?:\\.[0-9]+)?(?:[eE][+-]?[0-9]+)?u?)\\b"
+        },
+        {
+          "name": "keyword.operator.cel",
+          "match": "==|!=|<=|>=|&&|\\|\\||[+\\-*/%!<>=?:]"
+        }
+      ]
+    },
+    "key-value": {
+      "match": "^(\\s*(?:-\\s+)?)([A-Za-z0-9_./:@-]+)(\\s*:)",
+      "captures": {
+        "2": { "name": "entity.name.tag.yaml" },
+        "3": { "name": "punctuation.separator.key-value.yaml" }
+      }
+    },
+    "yaml-scalars": {
+      "patterns": [
+        {
+          "name": "string.quoted.double.yaml",
+          "begin": "\"",
+          "end": "\"|$",
+          "patterns": [
+            { "name": "constant.character.escape.yaml", "match": "\\\\." }
+          ]
+        },
+        {
+          "name": "string.quoted.single.yaml",
+          "begin": "'",
+          "end": "'|$",
+          "patterns": [
+            { "name": "constant.character.escape.yaml", "match": "''" }
+          ]
+        },
+        {
+          "name": "constant.language.boolean.yaml",
+          "match": "\\b(true|false)\\b"
+        },
+        {
+          "name": "constant.numeric.yaml",
+          "match": "\\b[0-9]+\\b"
+        }
+      ]
+    }
+  }
+}

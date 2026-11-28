@@ -1,0 +1,32 @@
+version: "3"
+
+tasks:
+  default:
+    deps: [check]
+
+  install:
+    desc: Install npm dependencies
+    cmds:
+      - npm install
+
+  typecheck:
+    desc: Type-check TypeScript sources strictly
+    cmds:
+      - npm run typecheck
+
+  build:
+    desc: Bundle extension entrypoint into dist/extension.js
+    cmds:
+      - npm run build
+
+  test:
+    desc: Run grammar, unit, and live pb lsp integration tests
+    deps: [build]
+    cmds:
+      - npm test
+
+  check:
+    desc: Run strict typecheck, bundle build, and test suite
+    cmds:
+      - task: typecheck
+      - task: test

@@ -1,0 +1,163 @@
+{
+  "name": "vscode-pb",
+  "displayName": "pb — Protocol Buffers",
+  "description": "Protocol Buffers (proto2, proto3, Editions), pb module/workspace, and CEL rule authoring powered by pb lsp.",
+  "version": "0.1.0",
+  "publisher": "greatliontech",
+  "license": "Apache-2.0",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/greatliontech/vscode-pb.git"
+  },
+  "engines": {
+    "vscode": "^1.90.0"
+  },
+  "categories": [
+    "Programming Languages",
+    "Linters",
+    "Formatters",
+    "Testing"
+  ],
+  "activationEvents": [
+    "onLanguage:proto",
+    "onLanguage:pb-yaml",
+    "onLanguage:pb-rules-yaml",
+    "workspaceContains:**/pb.yaml",
+    "workspaceContains:**/pb.work",
+    "workspaceContains:**/*.rules.yaml",
+    "workspaceContains:**/*.proto"
+  ],
+  "main": "./dist/extension.js",
+  "contributes": {
+    "languages": [
+      {
+        "id": "proto",
+        "aliases": ["Protocol Buffers", "proto", "protobuf", "proto3", "proto2"],
+        "extensions": [".proto"],
+        "configuration": "./language-configuration.json"
+      },
+      {
+        "id": "pb-yaml",
+        "aliases": ["pb Manifest", "pb-yaml"],
+        "filenames": ["pb.yaml", "pb.work", "pb.lock"],
+        "configuration": "./yaml-language-configuration.json"
+      },
+      {
+        "id": "pb-rules-yaml",
+        "aliases": ["pb Ruleset (YAML + CEL)", "pb-rules-yaml"],
+        "filenamePatterns": ["*.rules.yaml", "*.test.yaml"],
+        "configuration": "./yaml-language-configuration.json"
+      }
+    ],
+    "grammars": [
+      {
+        "language": "proto",
+        "scopeName": "source.proto",
+        "path": "./syntaxes/proto.tmLanguage.json"
+      },
+      {
+        "language": "pb-yaml",
+        "scopeName": "source.pb.yaml",
+        "path": "./syntaxes/pb-yaml.tmLanguage.json"
+      },
+      {
+        "language": "pb-rules-yaml",
+        "scopeName": "source.pb.rules.yaml",
+        "path": "./syntaxes/pb-rules-yaml.tmLanguage.json"
+      }
+    ],
+    "commands": [
+      {
+        "command": "pb.restartServer",
+        "title": "Restart Language Server",
+        "category": "pb"
+      },
+      {
+        "command": "pb.dep.tidy",
+        "title": "Tidy Dependencies",
+        "category": "pb"
+      },
+      {
+        "command": "pb.dep.download",
+        "title": "Download Dependencies",
+        "category": "pb"
+      },
+      {
+        "command": "pb.generate",
+        "title": "Generate",
+        "category": "pb"
+      },
+      {
+        "command": "pb.check",
+        "title": "Check (Lint & Breaking)",
+        "category": "pb"
+      },
+      {
+        "command": "pb.breaking",
+        "title": "Breaking Diff Against Baseline",
+        "category": "pb"
+      }
+    ],
+    "configuration": {
+      "title": "pb",
+      "properties": {
+        "pb.path": {
+          "type": "string",
+          "default": "pb",
+          "description": "Path or command name of the pb executable."
+        },
+        "pb.includePaths": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "default": [],
+          "description": "Additional -I include directories passed to pb lsp for manifest-free .proto workspaces."
+        },
+        "pb.configPath": {
+          "type": "string",
+          "default": "",
+          "description": "Optional explicit pb.yaml configuration path passed via --config to pb lsp and CLI commands."
+        },
+        "pb.breakingBaseline": {
+          "type": "string",
+          "default": "",
+          "description": "Optional default --against baseline ref, directory, or archive pre-filled for pb: Breaking Diff Against Baseline."
+        }
+      }
+    },
+    "taskDefinitions": [
+      {
+        "type": "pb",
+        "required": ["subcommand"],
+        "properties": {
+          "subcommand": {
+            "type": "string",
+            "enum": ["check", "generate", "test", "dep tidy"],
+            "description": "The pb subcommand to execute."
+          },
+          "cwd": {
+            "type": "string",
+            "description": "Working directory for the pb task."
+          }
+        }
+      }
+    ]
+  },
+  "scripts": {
+    "vscode:prepublish": "npm run build",
+    "typecheck": "tsc --noEmit",
+    "build": "tsc && node esbuild.mjs",
+    "check": "npm run typecheck && npm run build",
+    "test": "node --test test/*.test.mjs"
+  },
+  "dependencies": {
+    "vscode-languageclient": "^9.0.1"
+  },
+  "devDependencies": {
+    "@types/node": "^22.10.0",
+    "@types/vscode": "^1.90.0",
+    "esbuild": "^0.25.0",
+    "typescript": "^5.7.2"
+  }
+}

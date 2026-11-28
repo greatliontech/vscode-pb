@@ -1,0 +1,13 @@
+.vscode/**
+.github/**
+.gitignore
+docs/**
+src/**
+out/**
+test/**
+node_modules/**
+package-lock.json
+tsconfig.json
+Taskfile.yml
+esbuild.mjs
+*.map

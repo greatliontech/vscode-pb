@@ -1,0 +1,150 @@
+{
+  "$schema": "https://raw.githubusercontent.com/martinring/tmlanguage/master/tmlanguage.json",
+  "name": "Protocol Buffers",
+  "scopeName": "source.proto",
+  "patterns": [
+    { "include": "#comments" },
+    { "include": "#syntax-edition" },
+    { "include": "#import" },
+    { "include": "#package" },
+    { "include": "#option" },
+    { "include": "#inline-option" },
+    { "include": "#declarations" },
+    { "include": "#keywords" },
+    { "include": "#types" },
+    { "include": "#strings" },
+    { "include": "#numbers" },
+    { "include": "#constants" }
+  ],
+  "repository": {
+    "comments": {
+      "patterns": [
+        {
+          "name": "comment.line.double-slash.pb-ignore.proto",
+          "match": "(//)\\s*(pb:ignore)\\b(.*)$",
+          "captures": {
+            "1": { "name": "punctuation.definition.comment.proto" },
+            "2": { "name": "keyword.control.directive.pb-ignore.proto" },
+            "3": { "name": "variable.other.constant.rule-id.proto" }
+          }
+        },
+        {
+          "name": "comment.line.double-slash.proto",
+          "match": "//.*$"
+        },
+        {
+          "name": "comment.block.proto",
+          "begin": "/\\*",
+          "end": "\\*/"
+        }
+      ]
+    },
+    "syntax-edition": {
+      "match": "\\b(syntax|edition)\\s*(=)\\s*(\"[^\"]*\"|'[^']*')\\s*(;)",
+      "captures": {
+        "1": { "name": "keyword.control.proto" },
+        "2": { "name": "keyword.operator.assignment.proto" },
+        "3": { "name": "string.quoted.proto" },
+        "4": { "name": "punctuation.terminator.proto" }
+      }
+    },
+    "import": {
+      "match": "\\b(import)(?:\\s+(public|weak|option))?\\s+(\"[^\"]*\"|'[^']*')\\s*(;)",
+      "captures": {
+        "1": { "name": "keyword.control.import.proto" },
+        "2": { "name": "storage.modifier.proto" },
+        "3": { "name": "string.quoted.proto" },
+        "4": { "name": "punctuation.terminator.proto" }
+      }
+    },
+    "package": {
+      "match": "\\b(package)\\s+([A-Za-z_][A-Za-z0-9_.]*)\\s*(;)",
+      "captures": {
+        "1": { "name": "keyword.other.package.proto" },
+        "2": { "name": "entity.name.namespace.proto" },
+        "3": { "name": "punctuation.terminator.proto" }
+      }
+    },
+    "option": {
+      "match": "\\b(option)\\s+((?:\\([^)\\n]+\\)|[A-Za-z_][A-Za-z0-9_]*)(?:\\.(?:\\([^)\\n]+\\)|[A-Za-z_][A-Za-z0-9_]*))*)",
+      "captures": {
+        "1": { "name": "keyword.other.option.proto" },
+        "2": { "name": "variable.other.option.proto" }
+      }
+    },
+    "inline-option": {
+      "match": "\\b(features(?:\\.(?:\\([^)\\n]+\\)|[A-Za-z_][A-Za-z0-9_]*))+)\\s*(?==)",
+      "captures": {
+        "1": { "name": "variable.other.option.features.proto" }
+      }
+    },
+    "declarations": {
+      "patterns": [
+        {
+          "match": "\\b(?:(export|local)\\s+)?(message|enum|service|oneof|group)\\s+([A-Za-z_][A-Za-z0-9_]*)",
+          "captures": {
+            "1": { "name": "storage.modifier.visibility.proto" },
+            "2": { "name": "storage.type.proto" },
+            "3": { "name": "entity.name.type.proto" }
+          }
+        },
+        {
+          "match": "\\b(rpc)\\s+([A-Za-z_][A-Za-z0-9_]*)",
+          "captures": {
+            "1": { "name": "keyword.other.rpc.proto" },
+            "2": { "name": "entity.name.function.proto" }
+          }
+        },
+        {
+          "match": "\\b(extend)\\s+(\\.?[A-Za-z_][A-Za-z0-9_.]*)",
+          "captures": {
+            "1": { "name": "keyword.other.extend.proto" },
+            "2": { "name": "entity.name.type.proto" }
+          }
+        }
+      ]
+    },
+    "keywords": {
+      "match": "\\b(repeated|optional|required|reserved|extensions|to|max|returns|stream|export|local|map)\\b",
+      "name": "keyword.other.proto"
+    },
+    "types": {
+      "match": "\\b(double|float|int32|int64|uint32|uint64|sint32|sint64|fixed32|fixed64|sfixed32|sfixed64|bool|string|bytes)\\b",
+      "name": "storage.type.primitive.proto"
+    },
+    "strings": {
+      "patterns": [
+        {
+          "name": "string.quoted.double.proto",
+          "begin": "\"",
+          "end": "\"|$",
+          "patterns": [
+            {
+              "name": "constant.character.escape.proto",
+              "match": "\\\\(?:[abfnrtv\\\\\"'?]|[0-7]{1,3}|x[0-9A-Fa-f]{1,2}|u[0-9A-Fa-f]{4}|U[0-9A-Fa-f]{8})"
+            }
+          ]
+        },
+        {
+          "name": "string.quoted.single.proto",
+          "begin": "'",
+          "end": "'|$",
+          "patterns": [
+            {
+              "name": "constant.character.escape.proto",
+              "match": "\\\\(?:[abfnrtv\\\\\"'?]|[0-7]{1,3}|x[0-9A-Fa-f]{1,2}|u[0-9A-Fa-f]{4}|U[0-9A-Fa-f]{8})"
+            }
+          ]
+        }
+      ]
+    },
+    "numbers": {
+      "match": "\\b(?:0[xX][0-9A-Fa-f]+|[0-9]+(?:\\.[0-9]+)?(?:[eE][+-]?[0-9]+)?)\\b",
+      "name": "constant.numeric.proto"
+    },
+    "constants": {
+      "match": "\\b(true|false|inf|nan)\\b",
+      "name": "constant.language.proto"
+    }
+  }
+}
