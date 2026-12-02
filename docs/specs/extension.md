@@ -4,9 +4,9 @@
 
 ## Ownership and non-mutation invariants
 
-- **Zero semantic duplication:** `vscode-pb` never parses `.proto` descriptors, resolves module graphs, evaluates CEL rules, or formats files in TypeScript; all live analysis, navigation, completion, hover, semantic tokens, folding, rename, quick fixes, and formatting flow over stdio JSON-RPC 2.0 to `pb lsp`.
-- **No silent lockfile or disk mutation:** Background editor sessions never run `pb dep tidy`, `pb dep download`, or `pb generate` automatically. Explicit dependency/generation commands (`pb.dep.tidy`, `pb.dep.download`, `pb.generate`) refuse with a clear error when `pb.lock` in the target root has unsaved editor buffer modifications rather than silently overwriting or ignoring the dirty buffer, and prompt to save dirty `pb.yaml` or `pb.work` buffers before invoking the CLI on disk.
-- **Read-only external sources:** Cached external module files (`**/@v/*.dir/**`) and materialized Well-Known Types (`**/wkt/<hex>/**`) remain read-only (`0444` on disk and surfaced as read-only in the editor); `pb lsp` refuses rename or code-action edits targeting them.
+- **Zero semantic duplication:** `vscode-pb` never parses `.proto` descriptors, resolves module graphs, evaluates CEL rules, or formats files in TypeScript; all live analysis, navigation, document highlights, selection ranges, completion (including auto-imports, custom option and textformat aggregate completions, and dynamic YAML completions), hover, semantic tokens, folding, rename, quick fixes, and formatting flow over stdio JSON-RPC 2.0 to `pb lsp`.
+- **No silent lockfile or disk mutation:** Background editor sessions never run `pb dep tidy`, `pb dep download`, or `pb generate` automatically. Explicit dependency/generation commands (`pb.dep.tidy`, `pb.dep.download`, `pb.generate`) resolve symlinks (`EvalExistingPath` parity), refuse with a clear error when `pb.lock` in the target root has unsaved editor buffer modifications rather than silently overwriting or ignoring the dirty buffer, and prompt to save dirty governed `pb.yaml` or `pb.work` buffers (including `pb.work` `use` members in unsaved `pb.work` buffers and explicit `--config` files) before invoking the CLI on disk.
+- **Read-only external sources:** Cached external module files (`**/@v/*.dir/**`) and materialized Well-Known Types (`**/wkt/<hex>/**`) remain read-only (`0444` on disk and surfaced as read-only in the editor); `pb lsp` refuses rename or code-action edits targeting them, and explicit CLI commands invoked while viewing a cached file resolve against the open workspace folder rather than `$PBCACHE`.
 
 ## Language contributions and grammars
 
@@ -28,7 +28,7 @@
 
 - Registers a `vscode.TestController` (`pbRuleTests`, label `"pb Rule Tests"`) discovering `**/*.rules.yaml`, `**/*_test.proto`, and `**/*.test.yaml` across workspace folders and extracting declared `rules[*].id` entries in `*.rules.yaml` as runnable child `TestItem`s.
 - Executes file-level suites (`pb.test`) and single-rule targets (`pb.test.rule`) through `pb lsp`'s `workspace/executeCommand` over live editor snapshots (requiring no disk save prior to running rule tests).
-- Intercepts CodeLens executions of `pb.test` and `pb.test.rule` through `LanguageClientOptions.middleware.executeCommand` (avoiding duplicate command registration against `vscode-languageclient`'s `ExecuteCommandFeature`), updating both the `pb` Output Channel and `TestController` run states from `TestCommandResult` (`{ passed, failed, cases: [{ SuiteFile, CaseName, Passed, Failures }] }`).
+- Intercepts CodeLens executions of `pb.test` and `pb.test.rule` through `LanguageClientOptions.middleware.executeCommand` while filtering extension-owned commands (`pb.dep.tidy`, `pb.dep.download`, `pb.generate`, `pb.check`, `pb.breaking`, `pb.restartServer`) out of `vscode-languageclient`'s `ExecuteCommandFeature` registration so server-advertised `executeCommandProvider.commands` never double-register against extension-owned command handlers, updating both the `pb` Output Channel and `TestController` run states from `TestCommandResult` (`{ passed, failed, cases: [{ SuiteFile, CaseName, Passed, Failures }] }`).
 
 ## Explicit CLI commands and VS Code Tasks
 

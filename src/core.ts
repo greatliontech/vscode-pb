@@ -36,24 +36,54 @@ export interface ParsedCheckDiagnostic {
   readonly isBase: boolean;
 }
 
-/**
- * Normalizes a filesystem path into a canonical comparison key, folding Windows
- * drive-letter and path casing (`C:\...` vs `c:\...`) when comparing paths.
- */
-export function normalizeFsPathKey(rawPath: string): string {
-  if (/^[A-Za-z]:[\\/]/.test(rawPath)) {
-    const winNormalized = path.win32.normalize(rawPath).replace(/\\/g, '/').replace(/\/+$/, '');
-    return winNormalized.toLowerCase();
-  }
-  const resolved = path.resolve(rawPath);
-  if (process.platform === 'win32') {
-    return resolved.replace(/\\/g, '/').toLowerCase();
-  }
-  return resolved;
-}
-
 function isWindowsAbsPath(p: string): boolean {
   return /^[A-Za-z]:[\\/]/.test(p);
+}
+
+/**
+ * Resolves symlinks on the deepest existing ancestor of `rawPath`, preserving normalized
+ * non-existent trailing segments (`EvalExistingPath` parity with `pb`).
+ */
+export function evalExistingPath(rawPath: string): string {
+  const abs = path.resolve(rawPath);
+  const trailing: string[] = [];
+  let cur = abs;
+  for (;;) {
+    if (fs.existsSync(cur)) {
+      try {
+        let resolved = fs.realpathSync(cur);
+        for (let i = trailing.length - 1; i >= 0; i--) {
+          resolved = path.join(resolved, trailing[i]);
+        }
+        return path.normalize(resolved);
+      } catch {
+        return abs;
+      }
+    }
+    const parent = path.dirname(cur);
+    if (parent === cur) {
+      break;
+    }
+    trailing.push(path.basename(cur));
+    cur = parent;
+  }
+  return abs;
+}
+
+/**
+ * Normalizes a filesystem path into a canonical comparison key, resolving symlinks on
+ * existing ancestors and folding Windows drive-letter and path casing (`C:\...` vs `c:\...`).
+ */
+export function normalizeFsPathKey(rawPath: string): string {
+  if (process.platform !== 'win32' && isWindowsAbsPath(rawPath)) {
+    const winNormalized = path.win32.normalize(rawPath).replace(/\\/g, '/').replace(/\/+$/, '');
+    return (winNormalized || `${rawPath.slice(0, 2)}/`).toLowerCase();
+  }
+  const resolved = evalExistingPath(rawPath);
+  if (process.platform === 'win32') {
+    return resolved.replace(/\\/g, '/').replace(/\/+$/, '').toLowerCase();
+  }
+  return resolved.replace(/\/+$/, '') || '/';
 }
 
 /**
@@ -65,6 +95,33 @@ export function expandWorkspaceVar(raw: string, workspaceRoot?: string): string 
     return trimmed;
   }
   return trimmed.replace(/\$\{workspaceFolder\}/g, workspaceRoot);
+}
+
+/**
+ * Extension-owned VS Code command IDs registered directly via `vscode.commands.registerCommand`.
+ * When `pb lsp` also advertises any of these in `executeCommandProvider.commands` (such as
+ * `pb.dep.tidy` and `pb.dep.download` for standalone LSP clients), `PbClientManager` strips
+ * them from `ExecuteCommandFeature` registration so `vscode-languageclient` does not collide
+ * with the extension's interactive command handlers.
+ */
+export const CLIENT_OWNED_COMMANDS: ReadonlySet<string> = new Set([
+  'pb.restartServer',
+  'pb.dep.tidy',
+  'pb.dep.download',
+  'pb.generate',
+  'pb.check',
+  'pb.breaking',
+]);
+
+/**
+ * Filters server-advertised `executeCommandProvider.commands` down to commands not already
+ * owned and registered by the extension host (`pb.test`, `pb.test.rule`, etc.).
+ */
+export function filterServerExecuteCommands(commands: readonly string[] | undefined): string[] {
+  if (!commands || commands.length === 0) {
+    return [];
+  }
+  return commands.filter((cmd) => !CLIENT_OWNED_COMMANDS.has(cmd));
 }
 
 /**
@@ -103,11 +160,44 @@ export function appendCliContextArgs(
 
 function unquoteYamlScalar(raw: string): string {
   const trimmed = raw.trim();
-  if (
-    (trimmed.startsWith('"') && trimmed.endsWith('"')) ||
-    (trimmed.startsWith("'") && trimmed.endsWith("'"))
-  ) {
-    return trimmed.slice(1, -1);
+  if (trimmed.length >= 2 && trimmed.startsWith("'") && trimmed.endsWith("'")) {
+    return trimmed.slice(1, -1).replace(/''/g, "'");
+  }
+  if (trimmed.length >= 2 && trimmed.startsWith('"') && trimmed.endsWith('"')) {
+    const inner = trimmed.slice(1, -1);
+    let out = '';
+    for (let i = 0; i < inner.length; i++) {
+      const ch = inner[i];
+      if (ch === '\\' && i + 1 < inner.length) {
+        const next = inner[++i];
+        switch (next) {
+          case '"':
+            out += '"';
+            break;
+          case '\\':
+            out += '\\';
+            break;
+          case '/':
+            out += '/';
+            break;
+          case 'n':
+            out += '\n';
+            break;
+          case 'r':
+            out += '\r';
+            break;
+          case 't':
+            out += '\t';
+            break;
+          default:
+            out += next;
+            break;
+        }
+      } else {
+        out += ch;
+      }
+    }
+    return out;
   }
   return trimmed;
 }
@@ -146,6 +236,42 @@ function stripUnquotedYamlComment(line: string): string {
     }
   }
   return line.trimEnd();
+}
+
+function findUnquotedChar(text: string, target: string): number {
+  let inSingle = false;
+  let inDouble = false;
+  for (let i = 0; i < text.length; i++) {
+    const ch = text[i];
+    if (inSingle) {
+      if (ch === "'" && text[i + 1] === "'") {
+        i++;
+        continue;
+      }
+      if (ch === "'") {
+        inSingle = false;
+      }
+      continue;
+    }
+    if (inDouble) {
+      if (ch === '\\') {
+        i++;
+        continue;
+      }
+      if (ch === '"') {
+        inDouble = false;
+      }
+      continue;
+    }
+    if (ch === "'") {
+      inSingle = true;
+    } else if (ch === '"') {
+      inDouble = true;
+    } else if (ch === target) {
+      return i;
+    }
+  }
+  return -1;
 }
 
 function splitFlowYamlList(inner: string): string[] {
@@ -200,12 +326,13 @@ function splitFlowYamlList(inner: string): string[] {
 
 /**
  * Parses top-level `use:` directory entries from `pb.work` text (supporting block sequences,
- * single-line flow sequences with comments, and multi-line `[...]` flow sequences).
+ * quoted keys/items, flow mappings, single-line flow sequences with comments, and multi-line `[...]`).
  */
 export function parseWorkUseDirs(workText: string): string[] {
   const dirs: string[] = [];
   let inUse = false;
   let inFlow = false;
+  let seqDashIndent: number | undefined;
   let flowBuf = '';
 
   for (const rawLine of workText.split(/\r?\n/)) {
@@ -215,7 +342,7 @@ export function parseWorkUseDirs(workText: string): string[] {
     }
 
     if (inFlow) {
-      const closeIdx = clean.indexOf(']');
+      const closeIdx = findUnquotedChar(clean, ']');
       if (closeIdx >= 0) {
         flowBuf += ' ' + clean.slice(0, closeIdx);
         dirs.push(...splitFlowYamlList(flowBuf));
@@ -228,18 +355,37 @@ export function parseWorkUseDirs(workText: string): string[] {
       continue;
     }
 
-    const topMatch = clean.match(/^([A-Za-z_][A-Za-z0-9_-]*)\s*:(.*)$/);
-    if (topMatch) {
-      inUse = topMatch[1] === 'use';
-      const rhs = topMatch[2].trim();
-      if (inUse && rhs.startsWith('[')) {
-        const closeIdx = rhs.indexOf(']');
+    const trimmedClean = clean.trimStart();
+    if (trimmedClean.startsWith('{')) {
+      const flowMatch = trimmedClean.match(/(?:^|[{,]\s*)(?:use|"use"|'use')\s*:\s*\[(.*)$/);
+      if (flowMatch) {
+        const innerRhs = flowMatch[1];
+        const closeIdx = findUnquotedChar(innerRhs, ']');
         if (closeIdx >= 0) {
-          dirs.push(...splitFlowYamlList(rhs.slice(1, closeIdx)));
+          dirs.push(...splitFlowYamlList(innerRhs.slice(0, closeIdx)));
+        } else {
+          inFlow = true;
+          flowBuf = innerRhs;
+        }
+      }
+      continue;
+    }
+
+    const topMatch = clean.match(/^(?:"([^"]+)"|'([^']+)'|([A-Za-z_][A-Za-z0-9_-]*))\s*:(.*)$/);
+    if (topMatch) {
+      const keyName = topMatch[1] || topMatch[2] || topMatch[3];
+      inUse = keyName === 'use';
+      seqDashIndent = undefined;
+      const rhs = topMatch[4].trim();
+      if (inUse && rhs.startsWith('[')) {
+        const innerRhs = rhs.slice(1);
+        const closeIdx = findUnquotedChar(innerRhs, ']');
+        if (closeIdx >= 0) {
+          dirs.push(...splitFlowYamlList(innerRhs.slice(0, closeIdx)));
           inUse = false;
         } else {
           inFlow = true;
-          flowBuf = rhs.slice(1);
+          flowBuf = innerRhs;
         }
       }
       continue;
@@ -247,11 +393,29 @@ export function parseWorkUseDirs(workText: string): string[] {
     if (!inUse) {
       continue;
     }
-    const itemMatch = clean.match(/^\s*-\s*(.+)$/);
+    if (seqDashIndent === undefined && trimmedClean.startsWith('[')) {
+      const innerRhs = trimmedClean.slice(1);
+      const closeIdx = findUnquotedChar(innerRhs, ']');
+      if (closeIdx >= 0) {
+        dirs.push(...splitFlowYamlList(innerRhs.slice(0, closeIdx)));
+        inUse = false;
+      } else {
+        inFlow = true;
+        flowBuf = innerRhs;
+      }
+      continue;
+    }
+    const itemMatch = clean.match(/^(\s*)-(?:\s+(.*))?$/);
     if (itemMatch) {
-      const val = unquoteYamlScalar(itemMatch[1]);
-      if (val.length > 0) {
-        dirs.push(val);
+      const indent = itemMatch[1].length;
+      if (seqDashIndent === undefined) {
+        seqDashIndent = indent;
+      }
+      if (indent === seqDashIndent && itemMatch[2]) {
+        const val = unquoteYamlScalar(itemMatch[2]);
+        if (val.length > 0) {
+          dirs.push(val);
+        }
       }
     }
   }
@@ -262,10 +426,11 @@ export function parseWorkUseDirs(workText: string): string[] {
  * Parses top-level `root:` subdirectory from `pb.yaml` text (defaulting to `.`).
  */
 export function parseManifestRootSubdir(manifestText: string): string {
-  for (const line of manifestText.split(/\r?\n/)) {
-    const m = line.match(/^root\s*:\s*(?:"([^"]+)"|'([^']+)'|([^\s#'"]+))\s*(?:#.*)?$/);
+  for (const rawLine of manifestText.split(/\r?\n/)) {
+    const clean = stripUnquotedYamlComment(rawLine);
+    const m = clean.match(/^root\s*:(.*)$/);
     if (m) {
-      const val = (m[1] ?? m[2] ?? m[3] ?? '').trim();
+      const val = unquoteYamlScalar(m[1]);
       if (val.length > 0) {
         return val;
       }
@@ -279,9 +444,18 @@ function isSameOrSubpath(parentDir: string, childDir: string): boolean {
   return rel === '' || (!rel.startsWith('..') && !path.isAbsolute(rel));
 }
 
+function lstatSafe(candidatePath: string): fs.Stats | undefined {
+  try {
+    return fs.lstatSync(candidatePath);
+  } catch {
+    return undefined;
+  }
+}
+
 /**
  * Walks upward from `startPath` to locate the governing `pb.work` workspace root
  * or nearest `pb.yaml` project root, enforcing `REQ-cfg-discovery` membership rules:
+ * - Rejects symlinked `pb.work` / `pb.yaml` manifests and directories named `pb.yaml` / `pb.work`.
  * - An enclosing `pb.work` governs `startPath` only when `startPath` is the workspace
  *   root itself or lies inside a declared `use` member without an unlisted nested `pb.yaml`
  *   in between, and if `pb.work` coexists with `pb.yaml` in the same directory, `.` must
@@ -289,26 +463,41 @@ function isSameOrSubpath(parentDir: string, childDir: string): boolean {
  *   directory and surface `pb`'s canonical discovery error.
  */
 export function discoverProjectRoot(startPath: string): string | undefined {
-  let startDir = path.resolve(startPath);
+  const evalStart = evalExistingPath(startPath);
+  let startDir = evalStart;
   try {
-    const st = fs.statSync(startDir);
+    const st = fs.statSync(evalStart);
     if (!st.isDirectory()) {
-      startDir = path.dirname(startDir);
+      startDir = path.dirname(evalStart);
     }
   } catch {
-    startDir = path.dirname(startDir);
+    startDir = path.dirname(evalStart);
   }
 
   const manifestDirs: string[] = [];
   let workDir: string | undefined;
   let current = startDir;
   for (;;) {
-    if (fs.existsSync(path.join(current, 'pb.yaml'))) {
-      manifestDirs.push(current);
+    const workSt = lstatSafe(path.join(current, 'pb.work'));
+    if (workSt) {
+      if (workSt.isSymbolicLink()) {
+        return undefined;
+      }
+      if (workSt.isFile()) {
+        workDir = current;
+        break;
+      }
     }
-    if (fs.existsSync(path.join(current, 'pb.work'))) {
-      workDir = current;
-      break;
+    if (manifestDirs.length === 0) {
+      const yamlSt = lstatSafe(path.join(current, 'pb.yaml'));
+      if (yamlSt) {
+        if (yamlSt.isSymbolicLink()) {
+          return undefined;
+        }
+        if (yamlSt.isFile()) {
+          manifestDirs.push(current);
+        }
+      }
     }
     const parent = path.dirname(current);
     if (parent === current) {
@@ -331,10 +520,13 @@ export function discoverProjectRoot(startPath: string): string | undefined {
     return undefined;
   }
 
-  const rootHasManifest = fs.existsSync(path.join(workDir, 'pb.yaml'));
-  const normalizedMembers = useDirs.map((u) => path.resolve(workDir, u));
+  const rootYamlSt = lstatSafe(path.join(workDir, 'pb.yaml'));
+  if (rootYamlSt?.isSymbolicLink()) {
+    return undefined;
+  }
+  const normalizedMembers = useDirs.map((u) => evalExistingPath(path.resolve(workDir, u)));
   const dotInUse = normalizedMembers.some((m) => m === workDir);
-  if (rootHasManifest && !dotInUse) {
+  if (rootYamlSt?.isFile() && !dotInUse) {
     return undefined;
   }
 
@@ -369,30 +561,37 @@ export function discoverProjectRoot(startPath: string): string | undefined {
 
 /**
  * Collects all `pb.work` and `pb.yaml` files governed by `targetRoot` (including workspace
- * `use` members and an explicit `--config` path when set).
+ * `use` members from disk and unsaved `extraWorkTexts` buffers, plus an explicit `--config` path).
  */
 export function collectGovernedManifestPaths(
   targetRoot: string,
   explicitConfigPath?: string,
+  extraWorkTexts: Iterable<string> = [],
 ): string[] {
-  const root = path.resolve(targetRoot);
+  const root = evalExistingPath(targetRoot);
   const out = new Set<string>([
     path.join(root, 'pb.work'),
     path.join(root, 'pb.yaml'),
   ]);
   const workPath = path.join(root, 'pb.work');
-  if (fs.existsSync(workPath)) {
+  const workSt = lstatSafe(workPath);
+  if (workSt && !workSt.isSymbolicLink() && workSt.isFile()) {
     try {
       const useDirs = parseWorkUseDirs(fs.readFileSync(workPath, 'utf8'));
       for (const u of useDirs) {
-        out.add(path.resolve(root, u, 'pb.yaml'));
+        out.add(evalExistingPath(path.resolve(root, u, 'pb.yaml')));
       }
     } catch {
       // Ignore unreadable pb.work while collecting candidate paths.
     }
   }
+  for (const workText of extraWorkTexts) {
+    for (const u of parseWorkUseDirs(workText)) {
+      out.add(evalExistingPath(path.resolve(root, u, 'pb.yaml')));
+    }
+  }
   if (explicitConfigPath && explicitConfigPath.trim().length > 0) {
-    out.add(path.resolve(root, explicitConfigPath.trim()));
+    out.add(evalExistingPath(path.resolve(root, explicitConfigPath.trim())));
   }
   return [...out];
 }
@@ -407,10 +606,10 @@ export function collectIncludeRootsForProject(
   extraIncludeDirs: readonly string[] = [],
   explicitConfigPath?: string,
 ): string[] {
-  const root = path.resolve(targetRoot);
+  const root = evalExistingPath(targetRoot);
   const roots: string[] = [];
   const addUnique = (dir: string): void => {
-    const resolved = path.resolve(dir);
+    const resolved = evalExistingPath(dir);
     if (!roots.includes(resolved)) {
       roots.push(resolved);
     }
@@ -419,7 +618,8 @@ export function collectIncludeRootsForProject(
   const addModuleDir = (modDir: string, manifestFile?: string): void => {
     const mf = manifestFile ?? path.join(modDir, 'pb.yaml');
     let sub = '.';
-    if (fs.existsSync(mf)) {
+    const mfSt = lstatSafe(mf);
+    if (mfSt && !mfSt.isSymbolicLink() && mfSt.isFile()) {
       try {
         sub = parseManifestRootSubdir(fs.readFileSync(mf, 'utf8'));
       } catch {
@@ -430,22 +630,26 @@ export function collectIncludeRootsForProject(
   };
 
   if (explicitConfigPath && explicitConfigPath.trim().length > 0) {
-    const cfgAbs = path.resolve(root, explicitConfigPath.trim());
+    const cfgAbs = evalExistingPath(path.resolve(root, explicitConfigPath.trim()));
     addModuleDir(path.dirname(cfgAbs), cfgAbs);
   }
 
   const workPath = path.join(root, 'pb.work');
-  if (fs.existsSync(workPath)) {
+  const workSt = lstatSafe(workPath);
+  if (workSt && !workSt.isSymbolicLink() && workSt.isFile()) {
     try {
       const useDirs = parseWorkUseDirs(fs.readFileSync(workPath, 'utf8'));
       for (const u of useDirs) {
-        addModuleDir(path.resolve(root, u));
+        addModuleDir(evalExistingPath(path.resolve(root, u)));
       }
     } catch {
       // Fall through to root.
     }
-  } else if (fs.existsSync(path.join(root, 'pb.yaml'))) {
-    addModuleDir(root);
+  } else {
+    const yamlSt = lstatSafe(path.join(root, 'pb.yaml'));
+    if (yamlSt && !yamlSt.isSymbolicLink() && yamlSt.isFile()) {
+      addModuleDir(root);
+    }
   }
 
   for (const inc of extraIncludeDirs) {
@@ -458,13 +662,14 @@ export function collectIncludeRootsForProject(
 }
 
 /**
- * Reports whether `fsPath` is a rule file or rule test fixture (`*.rules.yaml`, `*_test.proto`, `*.test.yaml`).
+ * Reports whether `fsPath` is a rule file or rule test fixture (`<stem>.rules.yaml`, `<stem>_test.proto`, `<stem>.test.yaml`).
  */
 export function isRuleSuiteFile(fsPath: string): boolean {
+  const base = path.posix.basename(fsPath.replace(/\\/g, '/'));
   return (
-    fsPath.endsWith('.rules.yaml') ||
-    fsPath.endsWith('_test.proto') ||
-    fsPath.endsWith('.test.yaml')
+    (base.length > '.rules.yaml'.length && base.endsWith('.rules.yaml')) ||
+    (base.length > '_test.proto'.length && base.endsWith('_test.proto')) ||
+    (base.length > '.test.yaml'.length && base.endsWith('.test.yaml'))
   );
 }
 
@@ -717,9 +922,10 @@ export function findDirtyLockConflict(
   targetRoot: string,
   dirtyFilePaths: readonly string[],
 ): string | undefined {
-  const lockCandidate = isWindowsAbsPath(targetRoot)
-    ? `${targetRoot.replace(/[\\/]+$/, '')}\\pb.lock`
-    : path.resolve(targetRoot, 'pb.lock');
+  const lockCandidate =
+    process.platform !== 'win32' && isWindowsAbsPath(targetRoot)
+      ? `${targetRoot.replace(/[\\/]+$/, '')}\\pb.lock`
+      : path.join(evalExistingPath(targetRoot), 'pb.lock');
   const wantKey = normalizeFsPathKey(lockCandidate);
   for (const dirty of dirtyFilePaths) {
     if (normalizeFsPathKey(dirty) === wantKey) {
@@ -736,5 +942,5 @@ export function findDirtyLockConflict(
  */
 export function isCachedReadOnlyPath(fsPath: string): boolean {
   const slash = fsPath.replace(/\\/g, '/');
-  return /\/@v\/[^/]+\.dir\//.test(slash) || /\/wkt\/[0-9a-f]{24}\//.test(slash);
+  return /\/@v\/[^/]+\.dir(?:\/|$)/.test(slash) || /\/wkt\/[0-9a-f]{24}(?:\/|$)/.test(slash);
 }

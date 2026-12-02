@@ -3,6 +3,7 @@ import * as fs from 'node:fs';
 import * as path from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
+import { CLIENT_OWNED_COMMANDS } from '../out/core.js';
 
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 
@@ -42,6 +43,7 @@ test('package.json manifest contributions, packaging scripts, and .vscodeignore'
   ]);
   assert.ok(!commandIds.includes('pb.test'));
   assert.ok(!commandIds.includes('pb.test.rule'));
+  assert.deepEqual([...CLIENT_OWNED_COMMANDS], commandIds);
 
   const props = Object.keys(pkg.contributes.configuration.properties);
   assert.deepEqual(props, ['pb.path', 'pb.includePaths', 'pb.configPath', 'pb.breakingBaseline']);

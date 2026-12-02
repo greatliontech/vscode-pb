@@ -5,11 +5,14 @@ import * as path from 'node:path';
 import { test } from 'node:test';
 import {
   buildLspArgs,
+  CLIENT_OWNED_COMMANDS,
   collectGovernedManifestPaths,
   collectIncludeRootsForProject,
   discoverProjectRoot,
+  evalExistingPath,
   expandWorkspaceVar,
   extractRulesFromYaml,
+  filterServerExecuteCommands,
   findDirtyLockConflict,
   isCachedReadOnlyPath,
   isRuleSuiteFile,
@@ -19,7 +22,7 @@ import {
   parseWorkUseDirs,
 } from '../out/core.js';
 
-test('expandWorkspaceVar and buildLspArgs handle workspace variables and empty values', () => {
+test('expandWorkspaceVar, buildLspArgs, and filterServerExecuteCommands handle workspace variables and command ownership', () => {
   assert.equal(expandWorkspaceVar('  ${workspaceFolder}/proto ', '/repo'), '/repo/proto');
   assert.equal(expandWorkspaceVar('', '/repo'), '');
   assert.deepEqual(buildLspArgs([], '', '/repo'), ['lsp']);
@@ -27,10 +30,21 @@ test('expandWorkspaceVar and buildLspArgs handle workspace variables and empty v
     buildLspArgs(['${workspaceFolder}/api', '  ', '/shared/include'], '${workspaceFolder}/pb.yaml', '/repo'),
     ['lsp', '-I', '/repo/api', '-I', '/shared/include', '--config', '/repo/pb.yaml'],
   );
+  assert.ok(CLIENT_OWNED_COMMANDS.has('pb.dep.tidy'));
+  assert.ok(CLIENT_OWNED_COMMANDS.has('pb.dep.download'));
+  assert.deepEqual(
+    filterServerExecuteCommands(['pb.test', 'pb.test.rule', 'pb.dep.tidy', 'pb.dep.download']),
+    ['pb.test', 'pb.test.rule'],
+  );
+  assert.deepEqual(filterServerExecuteCommands(['pb.dep.tidy', 'pb.future.serverCmd']), [
+    'pb.future.serverCmd',
+  ]);
+  assert.deepEqual(filterServerExecuteCommands(undefined), []);
+  assert.deepEqual(filterServerExecuteCommands([]), []);
 });
 
-test('discoverProjectRoot enforces REQ-cfg-discovery membership and pb.work + pb.yaml coexistence', () => {
-  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'vscode-pb-discover-'));
+test('discoverProjectRoot enforces REQ-cfg-discovery membership, symlinks, and pb.work + pb.yaml coexistence', () => {
+  const tmp = evalExistingPath(fs.mkdtempSync(path.join(os.tmpdir(), 'vscode-pb-discover-')));
   try {
     const wsDir = path.join(tmp, 'ws');
     const modDir = path.join(wsDir, 'payments', 'v1');
@@ -50,6 +64,27 @@ test('discoverProjectRoot enforces REQ-cfg-discovery membership and pb.work + pb
     assert.equal(discoverProjectRoot(path.join(unlistedDir, 'a.proto')), undefined);
     assert.equal(discoverProjectRoot(path.join(nestedUnlisted, 'b.proto')), undefined);
 
+    // Directory-named pb.yaml and symlinked pb.yaml must be rejected per REQ-cfg-discovery.
+    const dirYaml = path.join(tmp, 'dir_yaml');
+    fs.mkdirSync(path.join(dirYaml, 'pb.yaml'), { recursive: true });
+    assert.equal(discoverProjectRoot(path.join(dirYaml, 'a.proto')), undefined);
+
+    const symManifestDir = path.join(tmp, 'sym_manifest');
+    fs.mkdirSync(symManifestDir, { recursive: true });
+    const realYaml = path.join(tmp, 'real_pb.yaml');
+    fs.writeFileSync(realYaml, 'module: github.com/acme/real\n');
+    fs.symlinkSync(realYaml, path.join(symManifestDir, 'pb.yaml'));
+    assert.equal(discoverProjectRoot(path.join(symManifestDir, 'a.proto')), undefined);
+
+    // Symlinked workspace directory canonicalizes cleanly and matches dirty pb.lock buffers across symlink vs real path.
+    const symWs = path.join(tmp, 'sym_ws');
+    fs.symlinkSync(wsDir, symWs);
+    assert.equal(discoverProjectRoot(path.join(symWs, 'payments', 'v1', 'order.proto')), wsDir);
+    assert.equal(
+      findDirtyLockConflict(wsDir, [path.join(symWs, 'pb.lock')]),
+      path.join(symWs, 'pb.lock'),
+    );
+
     // pb.work + pb.yaml in the same root requires "." in `use`.
     const invalidCoexist = path.join(tmp, 'invalid_coexist');
     fs.mkdirSync(path.join(invalidCoexist, 'sub'), { recursive: true });
@@ -64,24 +99,33 @@ test('discoverProjectRoot enforces REQ-cfg-discovery membership and pb.work + pb
     assert.equal(discoverProjectRoot(validCoexist), validCoexist);
 
     assert.deepEqual(
-      parseWorkUseDirs('use: [\n  ".", # root\n  "payments/v1",\n  orders/v1,\n] # end\n'),
-      ['.', 'payments/v1', 'orders/v1'],
+      parseWorkUseDirs(
+        '"use": [\n  ".", # root\n  \'payments/v1\',\n  orders/v1,\n  "dir[1]",\n  \'it\'\'s/v2\',\n] # end\n',
+      ),
+      ['.', 'payments/v1', 'orders/v1', 'dir[1]', "it's/v2"],
     );
+    assert.deepEqual(parseWorkUseDirs('{ use: ["svc/a", \'svc/b\'] }\n'), ['svc/a', 'svc/b']);
 
-    // Governed manifests include workspace members + explicit config.
-    const governed = collectGovernedManifestPaths(wsDir, '/custom/pb.yaml');
+    // Governed manifests include workspace members + unsaved extraWorkTexts + explicit config.
+    const governed = collectGovernedManifestPaths(wsDir, '/custom/pb.yaml', [
+      'use:\n  - payments/v1\n  - orders/v2\n',
+    ]);
     assert.ok(governed.includes(path.join(wsDir, 'pb.work')));
     assert.ok(governed.includes(path.join(modDir, 'pb.yaml')));
+    assert.ok(governed.includes(path.join(wsDir, 'orders', 'v2', 'pb.yaml')));
     assert.ok(governed.includes('/custom/pb.yaml'));
   } finally {
     fs.rmSync(tmp, { recursive: true, force: true });
   }
 });
 
-test('isRuleSuiteFile and extractRulesFromYaml ignore nested params.default id keys and block scalars', () => {
+test('isRuleSuiteFile and extractRulesFromYaml enforce non-empty stems and ignore nested params.default id keys', () => {
   assert.equal(isRuleSuiteFile('/a/b/naming.rules.yaml'), true);
   assert.equal(isRuleSuiteFile('/a/b/naming.test.yaml'), true);
   assert.equal(isRuleSuiteFile('/a/b/naming_test.proto'), true);
+  assert.equal(isRuleSuiteFile('/a/b/.rules.yaml'), false);
+  assert.equal(isRuleSuiteFile('/a/b/.test.yaml'), false);
+  assert.equal(isRuleSuiteFile('/a/b/_test.proto'), false);
   assert.equal(isRuleSuiteFile('/a/b/pb.yaml'), false);
 
   const sample = [

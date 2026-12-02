@@ -1,12 +1,18 @@
 import * as vscode from 'vscode';
 import {
+  ExecuteCommandRequest,
   ExecuteCommandSignature,
   LanguageClient,
   LanguageClientOptions,
   ServerOptions,
   TransportKind,
 } from 'vscode-languageclient/node';
-import { buildLspArgs, ExtensionConfig, isCachedReadOnlyPath } from './core.js';
+import {
+  buildLspArgs,
+  ExtensionConfig,
+  filterServerExecuteCommands,
+  isCachedReadOnlyPath,
+} from './core.js';
 
 export type ExecuteCommandInterceptor = (
   command: string,
@@ -119,6 +125,17 @@ export class PbClientManager implements vscode.Disposable {
     };
 
     const instance = new LanguageClient('pb', 'pb Language Server', serverOptions, clientOptions);
+    const execFeature = instance.getFeature(ExecuteCommandRequest.method);
+    const rawRegister = execFeature.register.bind(execFeature);
+    execFeature.register = (data) => {
+      rawRegister({
+        ...data,
+        registerOptions: {
+          ...data.registerOptions,
+          commands: filterServerExecuteCommands(data.registerOptions?.commands),
+        },
+      });
+    };
     this.client = instance;
     this.statusItem.text = '$(sync~spin) pb';
     this.statusItem.tooltip = 'Starting pb lsp...';

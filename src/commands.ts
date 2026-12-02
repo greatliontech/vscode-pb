@@ -12,8 +12,10 @@ import {
   collectGovernedManifestPaths,
   collectIncludeRootsForProject,
   discoverProjectRoot,
+  evalExistingPath,
   expandWorkspaceVar,
   findDirtyLockConflict,
+  isCachedReadOnlyPath,
   normalizeFsPathKey,
   parseCheckLineDiagnostic,
 } from './core.js';
@@ -68,15 +70,15 @@ function resolveWorkspaceFolderForPath(fsPath: string): string | undefined {
 
 async function resolveTargetRoot(explicitRoot?: unknown): Promise<string | undefined> {
   if (typeof explicitRoot === 'string' && explicitRoot.trim().length > 0) {
-    return path.resolve(explicitRoot.trim());
+    return evalExistingPath(explicitRoot.trim());
   }
   const activeUri = vscode.window.activeTextEditor?.document.uri;
-  if (activeUri && activeUri.scheme === 'file') {
+  if (activeUri && activeUri.scheme === 'file' && !isCachedReadOnlyPath(activeUri.fsPath)) {
     const discovered = discoverProjectRoot(activeUri.fsPath);
     if (discovered) {
       return discovered;
     }
-    return path.dirname(activeUri.fsPath);
+    return evalExistingPath(path.dirname(activeUri.fsPath));
   }
   const folders = vscode.workspace.workspaceFolders;
   if (!folders || folders.length === 0) {
@@ -84,7 +86,7 @@ async function resolveTargetRoot(explicitRoot?: unknown): Promise<string | undef
     return undefined;
   }
   if (folders.length === 1) {
-    return discoverProjectRoot(folders[0].uri.fsPath) ?? folders[0].uri.fsPath;
+    return discoverProjectRoot(folders[0].uri.fsPath) ?? evalExistingPath(folders[0].uri.fsPath);
   }
   const picked = await vscode.window.showWorkspaceFolderPick({
     placeHolder: 'Select workspace folder for pb command',
@@ -92,7 +94,7 @@ async function resolveTargetRoot(explicitRoot?: unknown): Promise<string | undef
   if (!picked) {
     return undefined;
   }
-  return discoverProjectRoot(picked.uri.fsPath) ?? picked.uri.fsPath;
+  return discoverProjectRoot(picked.uri.fsPath) ?? evalExistingPath(picked.uri.fsPath);
 }
 
 /**
@@ -119,8 +121,15 @@ async function ensureCleanManifestAndLockState(
     return false;
   }
 
+  const wantWorkKey = normalizeFsPathKey(path.join(targetRoot, 'pb.work'));
+  const openWorkTexts = vscode.workspace.textDocuments
+    .filter((d) => d.uri.scheme === 'file' && normalizeFsPathKey(d.uri.fsPath) === wantWorkKey)
+    .map((d) => d.getText());
+
   const governedKeys = new Set(
-    collectGovernedManifestPaths(targetRoot, explicitConfigPath).map((p) => normalizeFsPathKey(p)),
+    collectGovernedManifestPaths(targetRoot, explicitConfigPath, openWorkTexts).map((p) =>
+      normalizeFsPathKey(p),
+    ),
   );
   const dirtyManifests = dirtyDocs.filter((d) =>
     governedKeys.has(normalizeFsPathKey(d.uri.fsPath)),

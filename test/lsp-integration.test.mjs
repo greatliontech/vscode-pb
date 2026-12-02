@@ -8,6 +8,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import {
   buildLspArgs,
   extractRulesFromYaml,
+  filterServerExecuteCommands,
   isCachedReadOnlyPath,
   normalizeTestCommandResult,
 } from '../out/core.js';
@@ -35,6 +36,7 @@ class StdioJsonRpcClient {
     this.nextId = 1;
     this.pending = new Map();
     this.diagnosticsByUri = new Map();
+    this.diagnosticVersionByUri = new Map();
     this.diagWaiters = [];
 
     proc.stdout.on('data', (chunk) => {
@@ -86,6 +88,7 @@ class StdioJsonRpcClient {
     }
     if (msg.method === 'textDocument/publishDiagnostics') {
       this.diagnosticsByUri.set(msg.params.uri, msg.params.diagnostics ?? []);
+      this.diagnosticVersionByUri.set(msg.params.uri, msg.params.version);
       const waiters = this.diagWaiters.splice(0);
       for (const w of waiters) {
         w();
@@ -195,6 +198,20 @@ test('live pb lsp protocol integration matches vscode-pb client, CodeAction, WKT
     ].join('\n'),
   );
 
+  const moneyProtoPath = path.join(wsDir, 'acme', 'v1', 'money.proto');
+  fs.writeFileSync(
+    moneyProtoPath,
+    [
+      'syntax = "proto3";',
+      'package acme.v1;',
+      '',
+      'message Money {',
+      '  string currency_code = 1;',
+      '}',
+      '',
+    ].join('\n'),
+  );
+
   const protoPath = path.join(wsDir, 'acme', 'v1', 'order.proto');
   const protoContent = [
     'syntax = "proto3";',
@@ -202,6 +219,7 @@ test('live pb lsp protocol integration matches vscode-pb client, CodeAction, WKT
     'import "google/protobuf/timestamp.proto";',
     'message Order {',
     '  google.protobuf.Timestamp created_at = 1;',
+    '  Order parent = 2;',
     '}',
     '',
   ].join('\n');
@@ -234,7 +252,20 @@ test('live pb lsp protocol integration matches vscode-pb client, CodeAction, WKT
       },
     });
 
-    assert.deepEqual(initRes.capabilities.executeCommandProvider.commands, ['pb.test', 'pb.test.rule']);
+    assert.deepEqual(initRes.capabilities.executeCommandProvider.commands, [
+      'pb.test',
+      'pb.test.rule',
+      'pb.dep.tidy',
+      'pb.dep.download',
+    ]);
+    assert.deepEqual(
+      filterServerExecuteCommands(initRes.capabilities.executeCommandProvider.commands),
+      ['pb.test', 'pb.test.rule'],
+    );
+    assert.equal(initRes.capabilities.documentHighlightProvider, true);
+    assert.equal(initRes.capabilities.selectionRangeProvider, true);
+    assert.ok(initRes.capabilities.completionProvider.triggerCharacters.includes('['));
+    assert.ok(initRes.capabilities.completionProvider.triggerCharacters.includes('{'));
     rpc.notify('initialized', {});
 
     const pbYamlUri = pathToFileURL(pbYamlPath).toString();
@@ -283,6 +314,88 @@ test('live pb lsp protocol integration matches vscode-pb client, CodeAction, WKT
     assert.equal(isCachedReadOnlyPath(wktFsPath), true);
     const st = fs.statSync(wktFsPath);
     assert.equal(st.mode & 0o222, 0, 'materialized WKT file must be read-only on disk');
+
+    // 2b. Verify documentHighlight and selectionRange on Order.
+    const highlights = await rpc.request('textDocument/documentHighlight', {
+      textDocument: { uri: protoUri },
+      position: { line: 3, character: 10 }, // message Order
+    });
+    assert.ok(Array.isArray(highlights) && highlights.length >= 2);
+
+    const selRanges = await rpc.request('textDocument/selectionRange', {
+      textDocument: { uri: protoUri },
+      positions: [{ line: 4, character: 20 }],
+    });
+    assert.ok(Array.isArray(selRanges) && selRanges.length === 1);
+    assert.ok(selRanges[0].parent, 'selectionRange must expose nested parent ranges');
+
+    // 2c. Verify unimported symbol completion auto-import additionalTextEdits and missing-import QuickFix.
+    const autoImportDraft = [
+      'syntax = "proto3";',
+      'package acme.v1;',
+      'import "google/protobuf/timestamp.proto";',
+      'message Order {',
+      '  google.protobuf.Timestamp created_at = 1;',
+      '  Mon',
+      '}',
+      '',
+    ].join('\n');
+    rpc.notify('textDocument/didChange', {
+      textDocument: { uri: protoUri, version: 2 },
+      contentChanges: [{ text: autoImportDraft }],
+    });
+    const compRes = await rpc.request('textDocument/completion', {
+      textDocument: { uri: protoUri },
+      position: { line: 5, character: 5 },
+    });
+    const compItems = Array.isArray(compRes) ? compRes : (compRes?.items ?? []);
+    const moneyItem = compItems.find((it) => it.label === 'Money');
+    assert.ok(moneyItem, 'completion must offer unimported sibling message Money');
+    assert.ok(
+      Array.isArray(moneyItem.additionalTextEdits) &&
+        moneyItem.additionalTextEdits.some((e) => e.newText.includes('import "acme/v1/money.proto";')),
+      'Money completion must carry auto-import additionalTextEdits',
+    );
+
+    const missingImportProto = [
+      'syntax = "proto3";',
+      'package acme.v1;',
+      'import "google/protobuf/timestamp.proto";',
+      'message Order {',
+      '  google.protobuf.Timestamp created_at = 1;',
+      '  Money total = 2;',
+      '}',
+      '',
+    ].join('\n');
+    rpc.notify('textDocument/didChange', {
+      textDocument: { uri: protoUri, version: 3 },
+      contentChanges: [{ text: missingImportProto }],
+    });
+    await rpc.waitForDiagnostics(
+      (map) =>
+        rpc.diagnosticVersionByUri.get(protoUri) === 3 &&
+        (map.get(protoUri) ?? []).some((d) => d.message.includes('Money')),
+    );
+    const protoDiags = rpc.diagnosticsByUri.get(protoUri);
+    const moneyDiag = protoDiags.find((d) => d.message.includes('Money'));
+    const importActions = await rpc.request('textDocument/codeAction', {
+      textDocument: { uri: protoUri },
+      range: moneyDiag.range,
+      context: { diagnostics: [moneyDiag] },
+    });
+    assert.ok(
+      importActions.some((a) => a.title === 'Import "acme/v1/money.proto"'),
+      'missing-import diagnostic must offer Import "acme/v1/money.proto" QuickFix',
+    );
+
+    rpc.notify('textDocument/didChange', {
+      textDocument: { uri: protoUri, version: 4 },
+      contentChanges: [{ text: protoContent }],
+    });
+    await rpc.waitForDiagnostics(
+      (map) =>
+        rpc.diagnosticVersionByUri.get(protoUri) === 4 && (map.get(protoUri) ?? []).length === 0,
+    );
 
     // 3. Verify CodeLens + Test Explorer discovery & workspace/executeCommand (pb.test & pb.test.rule).
     const rulesUri = pathToFileURL(rulesFile).toString();
