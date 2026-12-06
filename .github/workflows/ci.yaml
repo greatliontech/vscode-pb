@@ -15,13 +15,13 @@ jobs:
     env:
       GOPRIVATE: github.com/greatliontech/*
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@v7
         with:
           persist-credentials: false
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v7
         with:
           node-version: "22"
-      - uses: actions/create-github-app-token@v2
+      - uses: actions/create-github-app-token@v3
         id: app-token
         with:
           app-id: ${{ vars.GLT_RELEASER_APP_ID }}
@@ -32,7 +32,7 @@ jobs:
         run: |
           git config --global url."https://x-access-token:${{ steps.app-token.outputs.token }}@github.com/".insteadOf "https://github.com/"
           git clone --quiet https://github.com/greatliontech/pb.git "$RUNNER_TEMP/pb"
-      - uses: actions/setup-go@v5
+      - uses: actions/setup-go@v7
         with:
           go-version-file: ${{ runner.temp }}/pb/go.mod
           cache: false
