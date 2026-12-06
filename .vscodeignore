@@ -1,7 +1,9 @@
 .vscode/**
 .github/**
 .gitignore
+.semrel.yaml
 docs/**
+release/**
 src/**
 out/**
 test/**

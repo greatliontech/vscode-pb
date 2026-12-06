@@ -1,0 +1,186 @@
+# Publishes a tagged release with semrel-action after CI passes on main,
+# packages a self-contained .vsix archive with SHA-256 checksums, and
+# optionally publishes to VS Code Marketplace and Open VSX when publisher
+# tokens are configured.
+name: Create Release
+
+on:
+  workflow_run:
+    workflows: [CI]
+    types: [completed]
+    branches: [main]
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+jobs:
+  release:
+    if: >-
+      (github.event.workflow_run.event == 'push' || github.event.workflow_run.event == 'workflow_dispatch') &&
+      github.event.workflow_run.conclusion == 'success' &&
+      github.event.workflow_run.head_branch == 'main' &&
+      github.event.workflow_run.head_repository.full_name == github.repository
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Verify passed commit is still main tip
+        id: tip
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REPO: ${{ github.repository }}
+          HEAD_SHA: ${{ github.event.workflow_run.head_sha }}
+        run: |
+          set -euo pipefail
+          tip=$(gh api "repos/${REPO}/git/ref/heads/main" --jq '.object.sha')
+          if [ "$tip" != "$HEAD_SHA" ]; then
+            echo "main moved to $tip since $HEAD_SHA passed"
+            exit 0
+          fi
+          echo "at-tip=true" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/checkout@v7
+        if: steps.tip.outputs.at-tip == 'true'
+        with:
+          ref: ${{ github.event.workflow_run.head_sha }}
+          fetch-depth: 0
+          fetch-tags: true
+          persist-credentials: false
+
+      - name: Run semrel
+        if: steps.tip.outputs.at-tip == 'true'
+        id: semrel
+        uses: greatliontech/semrel-action@v0
+        with:
+          release: true
+          target: ${{ github.event.workflow_run.head_sha }}
+          release-token: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Check whether release assets must be packaged and uploaded
+        if: steps.tip.outputs.at-tip == 'true'
+        id: assets
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          RELEASED: ${{ steps.semrel.outputs.released }}
+          NEXT_VER: ${{ steps.semrel.outputs.next-version }}
+          CUR_VER: ${{ steps.semrel.outputs.current-version }}
+          HEAD_SHA: ${{ github.event.workflow_run.head_sha }}
+          REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          if [ "$RELEASED" = "true" ]; then
+            {
+              echo "tag=$NEXT_VER"
+              echo "on-head=true"
+              echo "needed=true"
+            } >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          if [ -z "$CUR_VER" ]; then
+            {
+              echo "on-head=false"
+              echo "needed=false"
+            } >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          tag_sha=$(git rev-list -n 1 "refs/tags/${CUR_VER}" 2>/dev/null || true)
+          if [ "$tag_sha" != "$HEAD_SHA" ]; then
+            echo "latest tag ${CUR_VER} points to ${tag_sha:-unknown}, not ${HEAD_SHA}; nothing to upload"
+            {
+              echo "on-head=false"
+              echo "needed=false"
+            } >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          ver="${CUR_VER#v}"
+          existing=$(gh release view "$CUR_VER" --repo "$REPO" --json assets --jq '.assets[].name')
+          missing=false
+          for want in "vscode-pb-${ver}.vsix" "checksums.txt"; do
+            if ! printf '%s\n' "$existing" | grep -qxF "$want"; then
+              echo "missing release asset on ${CUR_VER}: ${want}"
+              missing=true
+            fi
+          done
+          {
+            echo "tag=$CUR_VER"
+            echo "on-head=true"
+            echo "needed=$missing"
+          } >> "$GITHUB_OUTPUT"
+
+      - uses: actions/setup-node@v7
+        if: steps.assets.outputs.on-head == 'true'
+        with:
+          node-version: "22"
+
+      - name: Build and package VSIX
+        if: steps.assets.outputs.needed == 'true'
+        env:
+          TAG: ${{ steps.assets.outputs.tag }}
+        run: |
+          set -euo pipefail
+          ver="${TAG#v}"
+          npm ci
+          npm version "$ver" --no-git-tag-version --allow-same-version
+          mkdir -p release
+          npx --yes @vscode/vsce@4.1.1 package --no-dependencies --out "release/vscode-pb-${ver}.vsix"
+          (cd release && export LC_ALL=C && sha256sum "vscode-pb-${ver}.vsix" > checksums.txt)
+          ls -l release
+
+      - name: Upload release assets
+        if: steps.assets.outputs.needed == 'true'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REPO: ${{ github.repository }}
+          TAG: ${{ steps.assets.outputs.tag }}
+        run: |
+          set -euo pipefail
+          ver="${TAG#v}"
+          gh release upload "$TAG" --repo "$REPO" "release/vscode-pb-${ver}.vsix" --clobber
+          gh release upload "$TAG" --repo "$REPO" release/checksums.txt --clobber
+
+      - name: Publish to VS Code Marketplace (when VSCE_PAT is set)
+        if: steps.assets.outputs.on-head == 'true'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REPO: ${{ github.repository }}
+          TAG: ${{ steps.assets.outputs.tag }}
+          VSCE_PAT: ${{ secrets.VSCE_PAT }}
+        run: |
+          set -euo pipefail
+          if [ -z "$VSCE_PAT" ]; then
+            echo "VSCE_PAT secret is not set; skipping VS Code Marketplace publish"
+            exit 0
+          fi
+          ver="${TAG#v}"
+          vsix="release/vscode-pb-${ver}.vsix"
+          if [ ! -f "$vsix" ]; then
+            mkdir -p release
+            gh release download "$TAG" --repo "$REPO" --pattern "vscode-pb-${ver}.vsix" --pattern checksums.txt --dir release --clobber
+            (cd release && sha256sum -c checksums.txt)
+          fi
+          npx --yes @vscode/vsce@4.1.1 publish --packagePath "$vsix" --skip-duplicate
+
+      - name: Publish to Open VSX (when OVSX_PAT is set)
+        if: steps.assets.outputs.on-head == 'true'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REPO: ${{ github.repository }}
+          TAG: ${{ steps.assets.outputs.tag }}
+          OVSX_PAT: ${{ secrets.OVSX_PAT }}
+        run: |
+          set -euo pipefail
+          if [ -z "$OVSX_PAT" ]; then
+            echo "OVSX_PAT secret is not set; skipping Open VSX publish"
+            exit 0
+          fi
+          ver="${TAG#v}"
+          vsix="release/vscode-pb-${ver}.vsix"
+          if [ ! -f "$vsix" ]; then
+            mkdir -p release
+            gh release download "$TAG" --repo "$REPO" --pattern "vscode-pb-${ver}.vsix" --pattern checksums.txt --dir release --clobber
+            (cd release && sha256sum -c checksums.txt)
+          fi
+          npx --yes ovsx@1.4.0 publish "$vsix" --skip-duplicate
