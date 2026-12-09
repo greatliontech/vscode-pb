@@ -5,7 +5,6 @@ import {
   LanguageClient,
   LanguageClientOptions,
   ServerOptions,
-  TransportKind,
 } from 'vscode-languageclient/node';
 import {
   buildLspArgs,
@@ -90,10 +89,12 @@ export class PbClientManager implements vscode.Disposable {
     const primaryFolder = vscode.workspace.workspaceFolders?.[0]?.uri.fsPath;
     const args = buildLspArgs(cfg.includePaths, cfg.configPath, primaryFolder);
 
+    // Omit `transport` on Executable ServerOptions: vscode-languageclient already
+    // communicates over stdio by default and appends an unsupported `--stdio` flag
+    // whenever `transport: TransportKind.stdio` is set explicitly.
     const serverOptions: ServerOptions = {
       command: cfg.pbPath,
       args,
-      transport: TransportKind.stdio,
       options: primaryFolder ? { cwd: primaryFolder } : undefined,
     };
 

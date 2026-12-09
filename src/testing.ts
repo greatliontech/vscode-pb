@@ -315,13 +315,16 @@ export class PbTestController implements vscode.Disposable {
         `pb test (${scopeLabel}): ${res.passed} passed.`,
       );
     } else {
-      const action = await vscode.window.showWarningMessage(
-        `pb test (${scopeLabel}): ${res.failed} failed, ${res.passed} passed.`,
-        'Show Output',
-      );
-      if (action === 'Show Output') {
-        this.outputChannel.show(true);
-      }
+      void vscode.window
+        .showWarningMessage(
+          `pb test (${scopeLabel}): ${res.failed} failed, ${res.passed} passed.`,
+          'Show Output',
+        )
+        .then((action) => {
+          if (action === 'Show Output') {
+            this.outputChannel.show(true);
+          }
+        });
     }
   }
 

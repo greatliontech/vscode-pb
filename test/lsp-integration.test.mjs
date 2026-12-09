@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { execFileSync, spawn } from 'node:child_process';
+import { spawn } from 'node:child_process';
 import * as fs from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
@@ -12,22 +12,56 @@ import {
   isCachedReadOnlyPath,
   normalizeTestCommandResult,
 } from '../out/core.js';
+import { resolvePbBinary } from './pb-bin.mjs';
 
-function resolvePbBinary() {
-  if (process.env.PB_BIN && fs.existsSync(process.env.PB_BIN)) {
-    return process.env.PB_BIN;
-  }
-  const localBin = path.join(os.homedir(), '.local', 'bin', 'pb');
-  if (fs.existsSync(localBin)) {
-    return localBin;
-  }
+test('resolvePbBinary enforces authoritative PB_BIN, cross-platform path rules, and CWD directory safety', () => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'vscode-pb-bin-'));
   try {
-    execFileSync('pb', ['version'], { stdio: 'ignore' });
-    return 'pb';
-  } catch {
-    return undefined;
+    fs.mkdirSync(path.join(tmp, 'pb'));
+    fs.writeFileSync(path.join(tmp, 'pb-file'), 'not-executable', 'utf8');
+
+    assert.throws(
+      () => resolvePbBinary({ allowMissing: true, env: { PB_BIN: '/nonexistent/pb-binary' }, cwd: tmp }),
+      /Configured PB_BIN="\/nonexistent\/pb-binary"/,
+    );
+    assert.throws(
+      () => resolvePbBinary({ allowMissing: true, env: { PB_BIN: './nonexistent/pb-binary' }, cwd: tmp }),
+      (err) => err instanceof Error && err.message.includes(path.join(tmp, 'nonexistent', 'pb-binary')),
+    );
+
+    // A directory named `pb` in cwd must never hijack bare `PB_BIN=pb` on POSIX or Windows.
+    for (const platform of ['linux', 'win32']) {
+      assert.throws(
+        () => resolvePbBinary({ allowMissing: true, env: { PB_BIN: 'pb', PATH: '' }, cwd: tmp, platform }),
+        /Configured PB_BIN="pb" \(resolved: pb\) failed:/,
+      );
+    }
+
+    // A bare regular file in cwd stays a PATH lookup on POSIX, but resolves against cwd on Windows.
+    assert.throws(
+      () => resolvePbBinary({ allowMissing: true, env: { PB_BIN: 'pb-file', PATH: '' }, cwd: tmp, platform: 'linux' }),
+      /Configured PB_BIN="pb-file" \(resolved: pb-file\) failed:/,
+    );
+    assert.throws(
+      () => resolvePbBinary({ allowMissing: true, env: { PB_BIN: 'pb-file', PATH: '' }, cwd: tmp, platform: 'win32' }),
+      (err) => err instanceof Error && err.message.includes(`(resolved: ${path.join(tmp, 'pb-file')})`),
+    );
+
+    // Hermetic positive PATH lookup: bare `PB_BIN=pb` resolves via PATH even when `./pb/` directory exists in cwd.
+    if (process.platform !== 'win32') {
+      const binDir = path.join(tmp, 'bin');
+      fs.mkdirSync(binDir, { recursive: true });
+      const stub = path.join(binDir, 'pb');
+      fs.writeFileSync(stub, '#!/bin/sh\nexit 0\n', { mode: 0o755 });
+      assert.equal(
+        resolvePbBinary({ env: { PB_BIN: 'pb', PATH: binDir }, cwd: tmp, platform: 'linux' }),
+        'pb',
+      );
+    }
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
   }
-}
+});
 
 class StdioJsonRpcClient {
   constructor(proc) {
@@ -133,7 +167,7 @@ class StdioJsonRpcClient {
 }
 
 test('live pb lsp protocol integration matches vscode-pb client, CodeAction, WKT, and Test Explorer contracts', async (t) => {
-  const pbBin = resolvePbBinary();
+  const pbBin = resolvePbBinary({ allowMissing: true });
   if (!pbBin) {
     assert.ok(!process.env.CI, 'pb binary must be present on PATH in CI');
     t.skip('pb binary not installed on host');

@@ -64,6 +64,8 @@ Built-in VS Code tasks of `"type": "pb"` support `"subcommand"` values `"check"`
 npm ci
 npm run check
 npm test
+# Real VS Code Extension Host E2E tests (use xvfb-run -a on headless Linux):
+npm run test:e2e
 # Or via Task:
 task check
 ```

@@ -32,20 +32,41 @@
     "languages": [
       {
         "id": "proto",
-        "aliases": ["Protocol Buffers", "proto", "protobuf", "proto3", "proto2"],
-        "extensions": [".proto"],
+        "aliases": [
+          "Protocol Buffers",
+          "proto",
+          "protobuf",
+          "proto3",
+          "proto2"
+        ],
+        "extensions": [
+          ".proto"
+        ],
         "configuration": "./language-configuration.json"
       },
       {
         "id": "pb-yaml",
-        "aliases": ["pb Manifest", "pb-yaml"],
-        "filenames": ["pb.yaml", "pb.work", "pb.lock"],
+        "aliases": [
+          "pb Manifest",
+          "pb-yaml"
+        ],
+        "filenames": [
+          "pb.yaml",
+          "pb.work",
+          "pb.lock"
+        ],
         "configuration": "./yaml-language-configuration.json"
       },
       {
         "id": "pb-rules-yaml",
-        "aliases": ["pb Ruleset (YAML + CEL)", "pb-rules-yaml"],
-        "filenamePatterns": ["*.rules.yaml", "*.test.yaml"],
+        "aliases": [
+          "pb Ruleset (YAML + CEL)",
+          "pb-rules-yaml"
+        ],
+        "filenamePatterns": [
+          "*.rules.yaml",
+          "*.test.yaml"
+        ],
         "configuration": "./yaml-language-configuration.json"
       }
     ],
@@ -129,11 +150,18 @@
     "taskDefinitions": [
       {
         "type": "pb",
-        "required": ["subcommand"],
+        "required": [
+          "subcommand"
+        ],
         "properties": {
           "subcommand": {
             "type": "string",
-            "enum": ["check", "generate", "test", "dep tidy"],
+            "enum": [
+              "check",
+              "generate",
+              "test",
+              "dep tidy"
+            ],
             "description": "The pb subcommand to execute."
           },
           "cwd": {
@@ -149,7 +177,8 @@
     "typecheck": "tsc --noEmit",
     "build": "tsc && node esbuild.mjs",
     "check": "npm run typecheck && npm run build",
-    "test": "node --test test/*.test.mjs"
+    "test": "node --test test/*.test.mjs",
+    "test:e2e": "node test/e2e/run.mjs"
   },
   "dependencies": {
     "vscode-languageclient": "^9.0.1"
@@ -157,6 +186,7 @@
   "devDependencies": {
     "@types/node": "^22.10.0",
     "@types/vscode": "^1.90.0",
+    "@vscode/test-electron": "^3.1.0",
     "esbuild": "^0.25.0",
     "typescript": "^5.7.2"
   }

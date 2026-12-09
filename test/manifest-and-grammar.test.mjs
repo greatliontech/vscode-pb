@@ -19,7 +19,7 @@ test('package.json manifest contributions, packaging scripts, and .vscodeignore'
   assert.ok(fs.existsSync(path.join(repoRoot, 'dist/extension.js')), 'bundled dist/extension.js must exist');
 
   const vscodeignore = fs.readFileSync(path.join(repoRoot, '.vscodeignore'), 'utf8');
-  for (const excluded of ['node_modules/**', 'src/**', 'out/**', 'test/**', 'package-lock.json', '.gitignore']) {
+  for (const excluded of ['node_modules/**', 'src/**', 'out/**', 'test/**', '.vscode-test/**', 'package-lock.json', '.gitignore']) {
     assert.ok(vscodeignore.includes(excluded), `.vscodeignore must exclude ${excluded}`);
   }
 

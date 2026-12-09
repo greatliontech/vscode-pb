@@ -58,3 +58,7 @@ jobs:
         run: npm run check
       - name: Run unit and live pb lsp integration tests
         run: npm test
+      - name: Run headless VS Code Extension Host E2E tests
+        env:
+          PB_BIN: ${{ runner.temp }}/bin/pb
+        run: xvfb-run -a npm run test:e2e

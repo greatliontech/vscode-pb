@@ -25,6 +25,12 @@ tasks:
     cmds:
       - npm test
 
+  test-e2e:
+    desc: Run VS Code Extension Host E2E tests against live pb lsp (use xvfb-run -a on headless Linux)
+    deps: [build]
+    cmds:
+      - npm run test:e2e
+
   check:
     desc: Run strict typecheck, bundle build, and test suite
     cmds:
